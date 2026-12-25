@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Owner Login — Jobs Hub PK</title>
+<meta name="robots" content="noindex">
+<style>
+  :root{--green:#0b6e3f;--green-dark:#084d2c;--bg:#f4f7f4;--card:#fff;--text:#17211a;--muted:#5b6b60;--border:#dce6dd;--red:#b3261e}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.55}
+  header{background:linear-gradient(135deg,var(--green-dark),var(--green));color:#fff;padding:28px 20px;text-align:center}
+  main{max-width:860px;margin:0 auto;padding:22px 16px 50px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:16px}
+  input,textarea{width:100%;padding:12px;border:1px solid var(--border);border-radius:10px;font:inherit;margin-bottom:12px}
+  textarea{min-height:120px;resize:vertical}
+  button{background:var(--green);color:#fff;border:0;border-radius:10px;padding:11px 20px;font-size:1rem;cursor:pointer;margin-right:8px}
+  button:hover{background:var(--green-dark)}
+  button.reject{background:var(--red)}
+  button.plain{background:#eef3ee;color:var(--text)}
+  .job p{white-space:pre-wrap;word-break:break-word}
+  .date{color:var(--muted);font-size:.85rem;margin:8px 0}
+  .msg{color:var(--muted);margin-top:10px}
+  h2{margin:22px 0 12px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<header><h1>Jobs Hub PK</h1><p>Owner area — approve jobs</p></header>
+<main>
+  <section class="card" id="loginBox">
+    <h2 style="margin-top:0">Owner login</h2>
+    <input id="email" type="email" placeholder="Email" autocomplete="username">
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password">
+    <button id="loginBtn" type="button">Login</button>
+    <p class="msg" id="loginMsg"></p>
+  </section>
+
+  <section id="panel" class="hidden">
+    <button class="plain" id="logoutBtn" type="button">Logout</button>
+
+    <h2>Waiting for your approval</h2>
+    <div id="pending"></div>
+
+    <h2>Post a job yourself</h2>
+    <div class="card">
+      <textarea id="ownText" placeholder="Write the complete job ad in one paragraph, including the HR email where candidates should apply."></textarea>
+      <button id="ownBtn" type="button">Publish now</button>
+      <p class="msg" id="ownMsg"></p>
+    </div>
+
+    <h2>Published jobs</h2>
+    <div id="approved"></div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+const sb = window.supabase.createClient(
+  window.JOBSHUB_CONFIG.supabaseUrl,
+  window.JOBSHUB_CONFIG.supabasePublishableKey
+);
+const $ = id => document.getElementById(id);
+
+function esc(t){return t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+
+async function refresh(){
+  const { data: sessionData } = await sb.auth.getSession();
+  const loggedIn = !!(sessionData && sessionData.session);
+  $('loginBox').classList.toggle('hidden', loggedIn);
+  $('panel').classList.toggle('hidden', !loggedIn);
+  if(!loggedIn) return;
+  const { data, error } = await sb.from('job_submissions')
+    .select('id,text,status,created_at').order('created_at',{ascending:false});
+  if(error){ $('pending').innerHTML = '<div class="card">Could not load jobs.</div>'; return; }
+  const pending = data.filter(j=>j.status==='pending');
+  const approved = data.filter(j=>j.status==='approved');
+  $('pending').innerHTML = pending.length ? pending.map(j =>
+    '<div class="card job"><p>'+esc(j.text)+'</p><div class="date">'+(j.created_at||'').slice(0,10)+'</div>'+
+    '<button onclick="setStatus('+j.id+',\'approved\')">Approve</button>'+
+    '<button class="reject" onclick="setStatus('+j.id+',\'rejected\')">Reject</button></div>'
+  ).join('') : '<div class="card">No jobs waiting for approval.</div>';
+  $('approved').innerHTML = approved.length ? approved.map(j =>
+    '<div class="card job"><p>'+esc(j.text)+'</p><div class="date">'+(j.created_at||'').slice(0,10)+'</div>'+
+    '<button class="reject" onclick="setStatus('+j.id+',\'rejected\')">Remove</button></div>'
+  ).join('') : '<div class="card">No published jobs yet.</div>';
+}
+
+async function setStatus(id,status){
+  await sb.from('job_submissions').update({status:status}).eq('id',id);
+  refresh();
+}
+
+$('loginBtn').addEventListener('click', async () => {
+  const { error } = await sb.auth.signInWithPassword({
+    email: $('email').value.trim(), password: $('password').value
+  });
+  $('loginMsg').textContent = error ? "Login failed. Check your email and password." : "";
+  refresh();
+});
+$('logoutBtn').addEventListener('click', async () => { await sb.auth.signOut(); refresh(); });
+$('ownBtn').addEventListener('click', async () => {
+  const text = $('ownText').value.trim();
+  if(text.length < 20){ $('ownMsg').textContent = "Please write the complete job ad first."; return; }
+  const { error } = await sb.from('job_submissions').insert({text:text,status:'approved'});
+  $('ownMsg').textContent = error ? "Could not publish. Please try again." : "Published!";
+  if(!error) $('ownText').value = "";
+  refresh();
+});
+refresh();
+</script>
+</body>
+</html>

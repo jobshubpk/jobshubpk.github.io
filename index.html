@@ -48,11 +48,15 @@
   </section>
 </main>
 <footer>Jobs Hub PK — apply directly through the HR email given in each job ad.<br>
-<a href="about.html">About</a> · <a href="contact.html">Contact</a> · <a href="privacy.html">Privacy Policy</a></footer>
+<a href="about.html">About</a> · <a href="contact.html">Contact</a> · <a href="privacy.html">Privacy Policy</a> · <a href="admin.html">Owner login</a></footer>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
 <script>
-// Owner settings: public job submissions are sent to this email for approval.
-const OWNER_EMAIL = "OWNER_EMAIL_HERE";
+const sb = window.supabase.createClient(
+  window.JOBSHUB_CONFIG.supabaseUrl,
+  window.JOBSHUB_CONFIG.supabasePublishableKey
+);
 
 let allJobs = [];
 
@@ -78,24 +82,42 @@ function render(list){
   ).join('');
 }
 
-fetch('jobs.json?_=' + Date.now())
-  .then(r => r.json())
-  .then(data => { allJobs = data.jobs || []; render(allJobs); })
-  .catch(() => render([]));
+async function loadJobs(){
+  let jobs = [];
+  try {
+    const r = await fetch('jobs.json?_=' + Date.now());
+    const data = await r.json();
+    jobs = jobs.concat(data.jobs || []);
+  } catch(e) {}
+  try {
+    const { data, error } = await sb.from('job_submissions')
+      .select('text,created_at').eq('status','approved')
+      .order('created_at', { ascending: false });
+    if(!error && data){
+      jobs = data.map(j => ({ text: j.text, posted: (j.created_at||'').slice(0,10) })).concat(jobs);
+    }
+  } catch(e) {}
+  allJobs = jobs;
+  render(allJobs);
+}
+loadJobs();
 
 document.getElementById('search').addEventListener('input', e => {
   const q = e.target.value.trim().toLowerCase();
   render(q ? allJobs.filter(j => j.text.toLowerCase().includes(q)) : allJobs);
 });
 
-document.getElementById('submitBtn').addEventListener('click', () => {
+document.getElementById('submitBtn').addEventListener('click', async () => {
   const text = document.getElementById('adText').value.trim();
   const msg = document.getElementById('submitMsg');
-  if(!text){ msg.textContent = "Please write your job ad first."; return; }
-  const subject = encodeURIComponent("New job for approval — Jobs Hub PK");
-  const body = encodeURIComponent(text);
-  window.location.href = "mailto:" + OWNER_EMAIL + "?subject=" + subject + "&body=" + body;
-  msg.textContent = "Your email app will open — press send and your job will reach the owner for approval.";
+  if(text.length < 20){ msg.textContent = "Please write your complete job ad first."; return; }
+  const btn = document.getElementById('submitBtn');
+  btn.disabled = true;
+  const { error } = await sb.from('job_submissions').insert({ text: text, status: 'pending' });
+  btn.disabled = false;
+  if(error){ msg.textContent = "Sorry, your job could not be submitted. Please try again."; return; }
+  document.getElementById('adText').value = "";
+  msg.textContent = "Thank you! Your job has been submitted and will be published after approval by the website owner.";
 });
 </script>
 </body>
